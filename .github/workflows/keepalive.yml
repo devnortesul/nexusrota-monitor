@@ -1,0 +1,45 @@
+name: NexusRota Keepalive
+
+# O GitHub desliga workflows agendados (schedule) em repositorio publico
+# depois de 60 dias sem atividade no repositorio. Os monitores so fazem commit
+# quando o estado muda, entao uma fase sem alertas pode deixar o repo "parado".
+# Este workflow roda 1x por semana e, se o ultimo commit tiver mais de 25 dias,
+# grava a data em state/keepalive.txt e faz um commit, mantendo tudo ligado.
+
+on:
+  schedule:
+    # Toda segunda-feira, 09:00 America/Sao_Paulo (12:00 UTC).
+    - cron: "0 12 * * 1"
+  workflow_dispatch: {} # permite rodar manualmente para testar
+
+concurrency:
+  # Mesmo grupo dos monitores: nunca disputa o push com o commit de estado.
+  group: nexusrota-monitors
+  cancel-in-progress: false
+
+permissions:
+  contents: write # necessario para o commit de keepalive
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Commit de keepalive (se o repo estiver parado ha 25+ dias)
+        run: |
+          last=$(git log -1 --format=%ct)
+          now=$(date +%s)
+          days=$(( (now - last) / 86400 ))
+          echo "ultimo commit ha ${days} dia(s)"
+          if [ "$days" -lt 25 ]; then
+            echo "repo ativo, nada a fazer"
+            exit 0
+          fi
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > state/keepalive.txt
+          git config user.name "nexusrota-monitor[bot]"
+          git config user.email "nexusrota-monitor@users.noreply.github.com"
+          git add state/keepalive.txt
+          git commit -m "chore: keepalive [skip ci]"
+          git pull --rebase
+          git push
